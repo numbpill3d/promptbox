@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import (QColor, QFont, QFontDatabase, QGuiApplication, QImage,
                          QKeySequence, QPainter, QPalette, QPen, QShortcut)
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
+from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit,
                              QListWidget, QListWidgetItem, QMenu,
                              QPlainTextEdit, QPushButton, QStackedWidget,
                              QVBoxLayout, QWidget)
@@ -221,6 +221,7 @@ class Box(QWidget):
         self._build_editor()
         self._build_fill()
         self._shortcuts()
+        self.update_filters()
         self.refresh()
         self.resize(280, 400)
         self.setMinimumSize(220, 240)
@@ -246,6 +247,14 @@ class Box(QWidget):
         row.addWidget(self.search, 1)
         row.addWidget(add)
         lay.addLayout(row)
+        filters = QHBoxLayout()
+        self.folder_filter = QComboBox(accessibleName="Filter by folder")
+        self.tag_filter = QComboBox(accessibleName="Filter by tag")
+        for box in (self.folder_filter, self.tag_filter):
+            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.currentIndexChanged.connect(self.refresh)
+            filters.addWidget(box, 1)
+        lay.addLayout(filters)
         self.listw = QListWidget()
         self.listw.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.listw.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -275,6 +284,12 @@ class Box(QWidget):
         row.addWidget(cancel)
         row.addWidget(ok)
         lay.addWidget(self.title_in)
+        self.folder_in = QComboBox(accessibleName="Folder")
+        self.folder_in.setEditable(True)
+        self.folder_in.lineEdit().setPlaceholderText("folder (optional)")
+        self.tags_in = QLineEdit(placeholderText="tags, separated by commas", accessibleName="Tags")
+        lay.addWidget(self.folder_in)
+        lay.addWidget(self.tags_in)
         lay.addWidget(self.body_in, 1)
         lay.addWidget(hint)
         lay.addLayout(row)
@@ -327,14 +342,40 @@ class Box(QWidget):
     def by_id(self, pid):
         return next((p for p in self.prompts if p["id"] == pid), None)
 
+    def update_filters(self):
+        folders = {p.get("folder", "") for p in self.prompts} - {""}
+        tags = {tag for p in self.prompts for tag in p.get("tags", [])}
+        for box, label, empty, names in (
+            (self.folder_filter, "All folders", "Unfiled", folders),
+            (self.tag_filter, "All tags", "Untagged", tags),
+        ):
+            selected = box.currentData()
+            box.blockSignals(True)
+            box.clear()
+            box.addItem(label, None)
+            box.addItem(empty, "")
+            for name in sorted(names, key=str.casefold):
+                box.addItem(name, name)
+            box.setCurrentIndex(max(0, box.findData(selected)))
+            box.blockSignals(False)
+
     def refresh(self):
+        self.click_timer.stop()
+        folder = self.folder_filter.currentData()
+        tag = self.tag_filter.currentData()
         q = self.search.text().strip().lower()
         keep = self.listw.currentItem().data(Qt.ItemDataRole.UserRole) \
             if self.listw.currentItem() else None
         self.listw.clear()
         shown = 0
         for p in sorted(self.prompts, key=lambda p: p["title"].lower()):
-            if q and q not in p["title"].lower() and q not in p["body"].lower():
+            location = p.get("folder", "")
+            tags = p.get("tags", [])
+            if folder is not None and folder != location:
+                continue
+            if tag == "" and tags or tag and tag not in tags:
+                continue
+            if q and not any(q in value.lower() for value in (p["title"], p["body"], location, *tags)):
                 continue
             label = p["title"] or "(untitled)"
             if variables(p["body"]):
@@ -433,6 +474,7 @@ class Box(QWidget):
             self.prompts.append(self.trash)
             save(self.prompts)
             self.trash = None
+            self.update_filters()
             self.refresh()
             self.flash("restored")
 
@@ -442,6 +484,13 @@ class Box(QWidget):
         p = self.by_id(pid) if pid else None
         self.title_in.setText(p["title"] if p else "")
         self.body_in.setPlainText(p["body"] if p else "")
+        self.folder_in.clear()
+        self.folder_in.addItem("")
+        self.folder_in.addItems([self.folder_filter.itemText(i)
+                                 for i in range(2, self.folder_filter.count())])
+        self.folder_in.setCurrentText(p.get("folder", "") if p else self.folder_filter.currentData() or "")
+        tags = p.get("tags", []) if p else [self.tag_filter.currentData() or ""]
+        self.tags_in.setText(", ".join(tags))
         self.del_btn.setVisible(p is not None)
         self.titlebar.title = "Edit" if p else "New Prompt"
         self.titlebar.update()
@@ -464,6 +513,13 @@ class Box(QWidget):
         else:
             p = {"id": uuid.uuid4().hex, "title": title, "body": body}
             self.prompts.append(p)
+        p["folder"] = self.folder_in.currentText().strip()
+        p["tags"] = list(dict.fromkeys(tag.strip() for tag in self.tags_in.text().split(",") if tag.strip()))
+        if self.folder_filter.currentData() not in (None, p["folder"]):
+            self.folder_filter.setCurrentIndex(0)
+        tag = self.tag_filter.currentData()
+        if tag == "" and p["tags"] or tag and tag not in p["tags"]:
+            self.tag_filter.setCurrentIndex(0)
         save(self.prompts)
         self.search.clear()
         self.show_list()
@@ -522,6 +578,7 @@ class Box(QWidget):
         self.titlebar.title = "Prompts"
         self.titlebar.update()
         self.stack.setCurrentWidget(self.list_page)
+        self.update_filters()
         self.refresh()
         self.listw.setFocus()
 
