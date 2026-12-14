@@ -21,7 +21,8 @@ natively on Wayland and X11.
 - **Blanks:** write `{{topic}}` anywhere in a prompt. Clicking it opens a
   short form for each blank, then copies the finished text. Entries marked
   `{ }` in the list have blanks.
-- **Search:** start typing anywhere in the list. It matches titles and text.
+- **Search:** start typing anywhere in the list. It matches titles, text, folder names, and tags.
+- **Folders and tags:** choose or type a folder in the editor and enter tags separated by commas. Combine the two filters above the list to narrow your prompts.
 - **Double-click** to edit, **right-click** for copy raw / duplicate / delete.
 - **Roll up:** the right title-bar box (or double-clicking the title) rolls
   the window up to just its title bar, like the old windowshade.
